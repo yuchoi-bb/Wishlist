@@ -116,6 +116,16 @@ The redirect leg is read back through local persistence, so `start()` sets it be
 button. Neither flow touches `firestore.rules`; what an account may read is decided there and is
 unchanged.
 
+Both flows go through `/__/auth/handler` on the `authDomain`, and `init.json` names the project's
+own `up-wishlist.firebaseapp.com` — a different origin from the page. A browser that refuses
+storage across origins therefore refuses the redirect for the same reason it refused the popup,
+which would leave the fallback with nowhere to fall. Hosting answers `/__/auth/handler` on every
+domain it serves, so `firebaseConfig()` overrides `authDomain` with `location.hostname` and the
+whole exchange stays on one origin. Only on the Hosting branch: opened any other way, `config.js`
+is used as written, because nothing would be serving that handler. A domain used this way has to be
+on Firebase Console → Authentication → 승인된 도메인 — `web.app` and `firebaseapp.com` are there by
+default, a Hosting preview channel is not.
+
 ## Deploying
 
 Firebase Hosting is on the free Spark plan, so unlike the MCP server in `../mcp` this needs no
