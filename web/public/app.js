@@ -51,20 +51,7 @@ async function firebaseConfig() {
   // keys pasted in. Opened any other way, config.js is the fallback.
   try {
     const response = await fetch('/__/firebase/init.json');
-    if (response.ok) {
-      const config = await response.json();
-      // The config names the project's own up-wishlist.firebaseapp.com, which is a different
-      // origin from the page. Sign-in goes through that origin's /__/auth/handler either way, and
-      // a browser that refuses storage across origins then refuses the redirect for the same
-      // reason it refused the popup — leaving the fallback above with nowhere to fall.
-      //
-      // Hosting serves /__/auth/handler on every domain it answers for, so pointing it at this
-      // one keeps the whole exchange on a single origin. Safe precisely because this branch only
-      // runs when init.json was served, which is to say when Hosting is the one serving the page.
-      // The domain must be on Firebase Console → Authentication → 승인된 도메인, as it must be for
-      // the page to sign in at all; a Hosting preview channel is not, and would need adding.
-      return { ...config, authDomain: location.hostname };
-    }
+    if (response.ok) return await response.json();
   } catch { /* not on Hosting */ }
   const { firebaseConfig: local } = await import('./config.js');
   if (!local?.apiKey || local.apiKey.startsWith('여기에')) {
