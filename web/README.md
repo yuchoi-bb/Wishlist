@@ -100,6 +100,22 @@ against the Firestore emulator): twenty-three cases, one per claim the table abo
 directory's own — that an address can be resolved but the collection cannot be listed, and that
 nobody can register an address that isn't theirs.
 
+## 로그인 — popup, and redirect when the browser refuses one
+
+`Google 계정으로 로그인` opens a popup. When a browser will not run that flow — a popup blocker,
+third-party storage turned off, an embedded or a remote browser — Firebase reports it as
+`auth/popup-blocked`, `auth/network-request-failed` or `auth/internal-error`, which reads like a
+broken account or a broken network rather than a refused popup. `signIn` in `public/app.js` treats
+exactly those three (plus `auth/operation-not-supported-in-this-environment`) as "no popups here"
+and runs the same sign-in as a redirect instead: the page goes to Google and comes back, and
+`getRedirectResult` — read only when this tab actually left for one, marked in `sessionStorage` —
+picks the account up on the way back. Every other failure is a real answer and
+is shown as it came, with a Korean hint for the codes above.
+
+The redirect leg is read back through local persistence, so `start()` sets it before offering the
+button. Neither flow touches `firestore.rules`; what an account may read is decided there and is
+unchanged.
+
 ## Deploying
 
 Firebase Hosting is on the free Spark plan, so unlike the MCP server in `../mcp` this needs no

@@ -8,7 +8,8 @@
  */
 import { initializeApp } from '/__/firebase/11.0.2/firebase-app.js';
 import {
-  GoogleAuthProvider, getAuth, onAuthStateChanged, signInWithPopup, signOut,
+  GoogleAuthProvider, browserLocalPersistence, getAuth, getRedirectResult, onAuthStateChanged,
+  setPersistence, signInWithPopup, signInWithRedirect, signOut,
 } from '/__/firebase/11.0.2/firebase-auth.js';
 import {
   addDoc, collection, deleteDoc, doc, getDoc, getFirestore, onSnapshot, query, setDoc, updateDoc,
@@ -64,7 +65,23 @@ async function start() {
   const auth = getAuth(app);
   const db = getFirestore(app);
 
-  $('signin').onclick = () => signInWithPopup(auth, new GoogleAuthProvider()).catch(showError);
+  // The redirect flow below leaves this page and comes back to it, so the sign-in has to outlive
+  // the navigation. Local persistence is what Firebase reads back on the return leg; without it
+  // the result arrives with nothing to attach it to. A browser that refuses storage at all still
+  // gets the popup flow, which keeps the session in memory.
+  await setPersistence(auth, browserLocalPersistence).catch(() => {});
+
+  // The return leg of the redirect flow. Only read when this tab actually left for one — the same
+  // iframe handshake is used either way, and on a slow line a failed one here would otherwise put
+  // an error on a page load that has nothing wrong with it. Nothing to do on success:
+  // onAuthStateChanged below is what puts the account on screen.
+  if (redirectWasStarted()) {
+    getRedirectResult(auth)
+      .catch(showError)
+      .finally(clearRedirectStarted);
+  }
+
+  $('signin').onclick = () => signIn(auth).catch(showError);
   $('signout').onclick = () => signOut(auth);
 
   onAuthStateChanged(auth, (user) => {
@@ -83,6 +100,62 @@ async function start() {
     }
     render();
   });
+}
+
+/**
+ * Google sign-in, by popup when the browser allows it and by redirect when it does not.
+ *
+ * The popup is the nicer half: the table stays on screen behind it. It needs more from the browser
+ * than it looks — a window that opens, a page from another origin held open, and, when that window
+ * closes, the right to hand the result back to this one through storage shared across origins.
+ * Browsers now refuse that last part by default in some settings (third-party storage off, an
+ * embedded or a remote browser, a strict popup blocker), and Firebase reports the refusal as
+ * `auth/popup-blocked`, `auth/network-request-failed` or `auth/internal-error` — messages that read
+ * like a broken account or a broken network rather than "this browser will not do popups".
+ *
+ * So exactly those fall back to the redirect flow, which asks nothing of the browser beyond a
+ * navigation: this page goes to Google, and Google brings it back. Any other failure (the account
+ * is not allowed, the domain is not authorised) is a real answer and is shown as it came.
+ */
+const POPUP_UNSUPPORTED = new Set([
+  'auth/popup-blocked',
+  'auth/operation-not-supported-in-this-environment',
+  'auth/network-request-failed',
+  'auth/internal-error',
+]);
+
+// Set in this tab just before leaving for Google, so the page that comes back knows to look for a
+// redirect result. sessionStorage rather than localStorage: it belongs to this tab's sign-in, and
+// survives the round trip without another tab reading it.
+const REDIRECT_STARTED = 'arc.signInRedirectStarted';
+
+function redirectWasStarted() {
+  try { return sessionStorage.getItem(REDIRECT_STARTED) === 'yes'; } catch { return false; }
+}
+
+function markRedirectStarted() {
+  try { sessionStorage.setItem(REDIRECT_STARTED, 'yes'); } catch { /* the return leg just won't be read */ }
+}
+
+function clearRedirectStarted() {
+  try { sessionStorage.removeItem(REDIRECT_STARTED); } catch { /* nothing to clear */ }
+}
+
+async function signIn(auth) {
+  const provider = new GoogleAuthProvider();
+  try {
+    await signInWithPopup(auth, provider);
+  } catch (error) {
+    if (!POPUP_UNSUPPORTED.has(error?.code)) throw error;
+    markRedirectStarted();
+    try {
+      await signInWithRedirect(auth, provider);
+    } catch (redirectError) {
+      // Nothing left this page, so the next load must not look for a result that will never come.
+      clearRedirectStarted();
+      throw redirectError;
+    }
+  }
 }
 
 /**
@@ -572,9 +645,20 @@ function tableRow(row, isDark) {
   return tr;
 }
 
+const ERROR_HINTS = {
+  'auth/network-request-failed': 'Google 로그인 서버에 닿지 못했습니다. 잠시 뒤 다시 시도해 주세요.',
+  'auth/internal-error': '로그인 결과를 이 페이지로 가져오지 못했습니다. 다시 시도해 주세요.',
+  'auth/popup-blocked': '브라우저가 로그인 창을 막았습니다. 주소창의 팝업 차단을 해제해 주세요.',
+  'auth/popup-closed-by-user': '로그인 창이 닫혀 로그인이 끝나지 않았습니다.',
+  'auth/cancelled-popup-request': '앞서 연 로그인 창이 아직 끝나지 않았습니다. 잠시 뒤 다시 시도해 주세요.',
+  'auth/unauthorized-domain': '이 주소는 Firebase의 승인된 도메인에 없습니다.',
+  'auth/operation-not-allowed': 'Firebase 프로젝트에서 Google 로그인이 꺼져 있습니다.',
+};
+
 function showError(error) {
   const banner = $('error');
-  banner.textContent = error?.message ?? String(error);
+  const hint = ERROR_HINTS[error?.code];
+  banner.textContent = hint ? `${hint} (${error.code})` : error?.message ?? String(error);
   banner.hidden = false;
 }
 
