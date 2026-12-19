@@ -6,6 +6,7 @@ import com.google.android.gms.auth.api.signin.GoogleSignInAccount
 import com.google.android.gms.common.api.Scope
 import com.google.api.client.googleapis.extensions.android.gms.auth.GoogleAccountCredential
 import com.google.api.client.googleapis.extensions.android.gms.auth.UserRecoverableAuthIOException
+import com.google.api.client.googleapis.json.GoogleJsonResponseException
 import com.google.api.client.http.javanet.NetHttpTransport
 import com.google.api.client.json.gson.GsonFactory
 import com.google.api.services.tasks.Tasks
@@ -58,10 +59,13 @@ class GoogleTasksSender(private val context: Context) {
                 service(account).tasks().insert(DEFAULT_LIST, task).execute()
                 Unit
             }.recoverCatching { failure ->
-                // Thrown when Google wants the user to approve the scope — which is a sentence to
-                // show them, not a stack trace.
-                if (failure is UserRecoverableAuthIOException) throw TasksUnavailable(NEEDS_PERMISSION)
-                throw failure
+                // Google's own words for these are a status line and a JSON body. What reaches the
+                // user should be the thing they can go and do.
+                when (failure) {
+                    is UserRecoverableAuthIOException -> throw TasksUnavailable(NEEDS_PERMISSION)
+                    is GoogleJsonResponseException -> throw TasksUnavailable(explain(failure))
+                    else -> throw failure
+                }
             }
         }
 
@@ -79,6 +83,30 @@ class GoogleTasksSender(private val context: Context) {
 
         const val NEEDS_PERMISSION =
             "Google Tasks 접근이 허용되지 않았습니다. 설정 화면에서 「Google 접근 허용」을 눌러주세요."
+
+        const val API_DISABLED =
+            "이 Firebase 프로젝트에서 Google Tasks API가 켜져 있지 않습니다. Google Cloud 콘솔 → " +
+                "API 및 서비스 → 라이브러리에서 Tasks API를 사용 설정해주세요. (한 번만 하면 됩니다)"
+    }
+}
+
+/**
+ * What to tell the user about a refusal from Google.
+ *
+ * 403 is the one worth reading closely: it is returned both for a project that has never turned
+ * the Tasks API on — the state every Firebase project starts in, and the first thing anyone hits —
+ * and for a token that was issued without the scope. "403 Forbidden" tells the user neither.
+ */
+private fun explain(failure: GoogleJsonResponseException): String {
+    val detail = failure.details?.message.orEmpty()
+    return when {
+        detail.contains("has not been used in project") || detail.contains("it is disabled") ->
+            GoogleTasksSender.API_DISABLED
+        detail.contains("insufficient", ignoreCase = true) ||
+            detail.contains("scope", ignoreCase = true) -> GoogleTasksSender.NEEDS_PERMISSION
+        failure.statusCode == 401 -> GoogleTasksSender.NEEDS_PERMISSION
+        detail.isNotBlank() -> "Google Tasks에 추가하지 못했습니다 (${failure.statusCode}): $detail"
+        else -> "Google Tasks에 추가하지 못했습니다 (${failure.statusCode})."
     }
 }
 

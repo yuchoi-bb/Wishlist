@@ -266,18 +266,43 @@ const postTask = (token, title, notes, dueMillis) => fetch(
   },
 );
 
+/** Google's own words for a refusal, which say far more than the status line does. */
+const tasksFailureDetail = async (response) =>
+  (await response.json().catch(() => null))?.error?.message ?? '';
+
+// The state every Firebase project starts in, and so the first thing anyone hits.
+const API_DISABLED = /has not been used in project|it is disabled/;
+const API_DISABLED_MESSAGE = '이 Firebase 프로젝트에서 Google Tasks API가 켜져 있지 않습니다. '
+  + 'Google Cloud 콘솔 → API 및 서비스 → 라이브러리에서 Tasks API를 사용 설정해주세요. (한 번만 하면 됩니다)';
+
+function explainTasksFailure(status, detail) {
+  if (API_DISABLED.test(detail)) return API_DISABLED_MESSAGE;
+  if (/insufficient|scope/i.test(detail) || status === 401) {
+    return 'Google Tasks 권한이 없습니다. 다시 로그인해 권한을 허용해 주세요.';
+  }
+  return detail
+    ? `Google Tasks에 추가하지 못했습니다 (${status}): ${detail}`
+    : `Google Tasks에 추가하지 못했습니다 (${status}).`;
+}
+
 /** Creates one task in the account's default list, the one its apps open on. */
 async function sendToGoogleTasks(title, notes, dueMillis) {
   let token = heldTasksToken() ?? await freshTasksToken();
   let response = await postTask(token, title, notes, dueMillis);
+
   // 401 is a token that has run out, 403 a sign-in that did not include the scope. One more
   // sign-in answers both; a second refusal is an answer, not a hiccup.
   if (response.status === 401 || response.status === 403) {
+    const detail = await tasksFailureDetail(response);
+    // Except when the project never turned the API on: that refuses every token equally, and
+    // signing in again would only be a popup clicked through for nothing.
+    if (API_DISABLED.test(detail)) throw new Error(API_DISABLED_MESSAGE);
     token = await freshTasksToken();
     response = await postTask(token, title, notes, dueMillis);
   }
+
   if (!response.ok) {
-    throw new Error(`Google Tasks에 추가하지 못했습니다 (${response.status}).`);
+    throw new Error(explainTasksFailure(response.status, await tasksFailureDetail(response)));
   }
 }
 
