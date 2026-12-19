@@ -1,5 +1,6 @@
 package com.wishlist.app.ui.screens
 
+import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -24,6 +25,7 @@ import androidx.compose.material.icons.filled.Event
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Link
+import androidx.compose.material.icons.filled.AddTask
 import androidx.compose.material.icons.filled.PersonAddAlt
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.AlertDialog
@@ -48,6 +50,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -63,7 +66,10 @@ import com.wishlist.app.data.ArcItem
 import com.wishlist.app.data.CategoryColorPref
 import com.wishlist.app.data.SubItem
 import com.wishlist.app.share.addToCalendar
+import com.wishlist.app.share.rememberContactEmailPicker
 import com.wishlist.app.share.sendToTaskApp
+import com.wishlist.app.tasks.GoogleTasksSender
+import com.wishlist.app.tasks.TasksUnavailable
 import com.wishlist.app.ui.ArcViewModel
 import com.wishlist.app.ui.components.DateField
 import com.wishlist.app.ui.components.DateOnlyPicker
@@ -73,6 +79,7 @@ import com.wishlist.app.ui.theme.categoryColor
 import com.wishlist.app.ui.theme.paletteIndexFor
 import com.wishlist.app.util.formatDate
 import com.wishlist.app.util.todayStartOfDayMillis
+import kotlinx.coroutines.launch
 
 /**
  * 세부항목 text, two points smaller than the 16sp a text field normally uses: a dialog holds a whole
@@ -111,6 +118,26 @@ fun AddEditItemDialog(
     onSendSubItem: (ArcItem, Int, String) -> Unit,
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val googleTasks = remember(context) { GoogleTasksSender(context) }
+
+    /**
+     * Writes straight into the signed-in account's own Google Tasks, where the 할 일 앱으로 보내기
+     * button next to it opens the share sheet. One tap, no chooser, and nothing to install.
+     */
+    val sendToGoogleTasks: (String, String?, Long?) -> Unit = { taskTitle, notes, due ->
+        scope.launch {
+            val result = googleTasks.send(taskTitle, notes, due)
+            val failure = result.exceptionOrNull()
+            val message = when {
+                failure == null -> "Google Tasks에 추가했습니다."
+                failure is TasksUnavailable -> failure.message.orEmpty()
+                else -> "Google Tasks에 추가하지 못했습니다: ${failure.message}"
+            }
+            Toast.makeText(context, message, Toast.LENGTH_LONG).show()
+        }
+    }
+
     var title by remember { mutableStateOf(editingItem?.title.orEmpty()) }
     var memo by remember { mutableStateOf(editingItem?.memo.orEmpty()) }
     var majorCategory by remember { mutableStateOf(editingItem?.majorCategory.orEmpty()) }
@@ -227,6 +254,14 @@ fun AddEditItemDialog(
                     ) {
                         Icon(Icons.Filled.Share, contentDescription = "할 일 앱으로 보내기")
                     }
+                    IconButton(
+                        enabled = title.isNotBlank(),
+                        onClick = {
+                            sendToGoogleTasks(title.trim(), memo.trim().ifBlank { null }, endDate)
+                        },
+                    ) {
+                        Icon(Icons.Filled.AddTask, contentDescription = "Google Tasks에 추가")
+                    }
                 }
                 Spacer(Modifier.height(12.dp))
 
@@ -326,6 +361,7 @@ fun AddEditItemDialog(
                         } else {
                             null
                         },
+                        onGoogleTasks = sendToGoogleTasks,
                         onChange = { subItems[index] = it },
                         onRemove = { subItems.removeAt(index) },
                         // Stored order is the order the table shows these under their 항목, so
@@ -589,6 +625,8 @@ private fun SubItemEditor(
     linkedDone: Boolean?,
     /** Hands this one step to another account; null when there is nothing to hang a link on. */
     onSend: (() -> Unit)?,
+    /** Writes this one step into the signed-in account's own Google Tasks. */
+    onGoogleTasks: (String, String?, Long?) -> Unit,
     onChange: (SubItem) -> Unit,
     onRemove: () -> Unit,
     onMoveUp: (() -> Unit)?,
@@ -649,6 +687,12 @@ private fun SubItemEditor(
                     },
                 ) {
                     Icon(Icons.Filled.Share, contentDescription = "할 일 앱으로 보내기")
+                }
+                IconButton(
+                    enabled = subItem.title.isNotBlank(),
+                    onClick = { onGoogleTasks(handoffTitle(parentTitle, subItem.title), null, due) },
+                ) {
+                    Icon(Icons.Filled.AddTask, contentDescription = "Google Tasks에 추가")
                 }
                 // Hands this one step to a person rather than to an app: it becomes a 할 일 of its
                 // own, shared with them, and this row is left pointing at it.
@@ -861,6 +905,9 @@ private fun SharePicker(
     var entered by remember { mutableStateOf("") }
     val recipient = entered.trim()
     val looksLikeEmail = recipient.contains('@') && recipient.substringAfterLast('@').contains('.')
+    // Arc gets used inside a family or a group, so the person is already a contact. Typing the
+    // address is the step most likely to go wrong, and a wrong one reaches nobody silently.
+    val pickContact = rememberContactEmailPicker { entered = it }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(heading) },
@@ -878,6 +925,7 @@ private fun SharePicker(
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
+                TextButton(onClick = pickContact) { Text("주소록에서 고르기") }
                 Spacer(Modifier.height(12.dp))
                 Text(
                     "상대가 Arc에 한 번도 로그인한 적이 없으면 이메일로는 찾을 수 없습니다. " +

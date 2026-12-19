@@ -48,6 +48,7 @@ import com.wishlist.app.backup.DriveBackupManager
 import com.wishlist.app.data.ArcDatabase
 import com.wishlist.app.data.FirestoreArcRepository
 import com.wishlist.app.share.copyToClipboard
+import com.wishlist.app.tasks.GoogleTasksSender
 import com.wishlist.app.ui.theme.DeviceSettings
 import com.wishlist.app.ui.theme.ThemeMode
 import com.wishlist.app.ui.theme.ViewMode
@@ -63,6 +64,7 @@ fun SettingsScreen(authManager: AuthManager, onBack: () -> Unit) {
     val firestoreRepository = remember { FirestoreArcRepository(FirebaseFirestore.getInstance()) }
     val backupManager = remember { DriveBackupManager(context, database, firestoreRepository) }
     val updateChecker = remember { UpdateChecker(context) }
+    val googleTasks = remember { GoogleTasksSender(context) }
     val deviceSettings = remember { DeviceSettings.get(context) }
     val themeMode by deviceSettings.themeMode.collectAsStateWithLifecycle()
     val viewMode by deviceSettings.viewMode.collectAsStateWithLifecycle()
@@ -162,6 +164,27 @@ fun SettingsScreen(authManager: AuthManager, onBack: () -> Unit) {
                 authManager.signOut()
             }) {
                 Text("로그아웃")
+            }
+
+            Text("Google Tasks", style = MaterialTheme.typography.titleMedium)
+            // Re-read after the sign-in screen closes: anyone who signed in before Arc asked for
+            // the Tasks scope has a session without it, and this is where they top it up.
+            val tasksAuthorized = remember(driveReauthTrigger, currentUser) { googleTasks.isAuthorized() }
+            Text(
+                text = if (tasksAuthorized) {
+                    "할 일 편집창의 ✚ 버튼을 누르면 내 Google Tasks에 바로 들어갑니다. " +
+                        "다른 사람의 Google Tasks에는 넣을 수 없습니다 — 구글이 그런 방법을 제공하지 않습니다. " +
+                        "다른 사람에게 넘기는 것은 Arc의 공유를 쓰세요."
+                } else {
+                    "아직 접근이 허용되지 않았습니다. 아래 버튼을 누르면 Google 계정 선택 화면이 열리고, " +
+                        "허용하면 편집창에서 바로 보낼 수 있습니다."
+                },
+                style = MaterialTheme.typography.bodySmall,
+            )
+            if (!tasksAuthorized) {
+                Button(onClick = { driveSignInLauncher.launch(authManager.signInClient(context).signInIntent) }) {
+                    Text("Google 접근 허용")
+                }
             }
 
             Text("Google Drive 백업", style = MaterialTheme.typography.titleMedium)

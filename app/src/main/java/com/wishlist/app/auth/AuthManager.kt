@@ -7,6 +7,7 @@ import com.google.android.gms.auth.api.signin.GoogleSignInClient
 import com.google.android.gms.auth.api.signin.GoogleSignInOptions
 import com.google.android.gms.common.api.Scope
 import com.google.api.services.drive.DriveScopes
+import com.google.api.services.tasks.TasksScopes
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.auth.GoogleAuthProvider
@@ -56,15 +57,20 @@ class AuthManager(context: Context) {
     }
 
     /**
-     * One Google sign-in flow covering both concerns: Drive.appdata scope (manual backup) and an
-     * ID token (Firebase Auth), so the user only picks an account once.
+     * One Google sign-in flow covering every concern at once: an ID token (Firebase Auth), the
+     * Drive.appdata scope (manual backup) and the Tasks scope (handing a 할 일 to Google Tasks),
+     * so the user only picks an account once.
+     *
+     * Anyone who signed in before the Tasks scope existed has a session without it. Nothing is
+     * taken away from them — Google refuses only the Tasks call, and 설정 → Google 접근 허용 runs
+     * this flow again to collect what is missing.
      */
     fun signInClient(context: Context): GoogleSignInClient {
         val builder = GoogleSignInOptions.Builder(GoogleSignInOptions.DEFAULT_SIGN_IN)
             // DEFAULT_SIGN_IN covers id + basic profile but NOT email, so without this the signed-in
             // FirebaseUser comes back with a null email and the account shows as "알 수 없음".
             .requestEmail()
-            .requestScopes(Scope(DriveScopes.DRIVE_APPDATA))
+            .requestScopes(Scope(DriveScopes.DRIVE_APPDATA), Scope(TasksScopes.TASKS))
         webClientId?.let { builder.requestIdToken(it) }
         return GoogleSignIn.getClient(context, builder.build())
     }

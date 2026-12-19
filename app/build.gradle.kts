@@ -132,12 +132,14 @@ dependencies {
     implementation("com.google.firebase:firebase-auth-ktx")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-play-services:1.9.0")
 
-    // Google sign-in + Drive REST API (appDataFolder manual backup/restore).
+    // Google sign-in + Drive REST API (appDataFolder manual backup/restore) + Tasks REST API
+    // (handing a 할 일 to the signed-in account's own Google Tasks).
     implementation("com.google.android.gms:play-services-auth:21.2.0")
     implementation("com.google.api-client:google-api-client-android:2.7.0") {
         exclude(group = "org.apache.httpcomponents")
     }
     implementation("com.google.apis:google-api-services-drive:v3-rev20240914-2.0.0")
+    implementation("com.google.apis:google-api-services-tasks:v1-rev20251102-2.0.0")
     implementation("com.google.http-client:google-http-client-gson:1.45.0")
 
     debugImplementation("androidx.compose.ui:ui-tooling")
