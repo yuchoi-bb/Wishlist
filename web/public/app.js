@@ -90,10 +90,13 @@ async function start() {
   // onAuthStateChanged below is what puts the account on screen.
   if (redirectWasStarted()) {
     getRedirectResult(auth)
+      .then(rememberTasksToken)
       .catch(showError)
       .finally(clearRedirectStarted);
   }
 
+  // Kept for the Google Tasks button, which signs in again when its token has run out.
+  state.auth = auth;
   $('signin').onclick = () => signIn(auth).catch(showError);
   $('signout').onclick = () => signOut(auth);
 
@@ -155,9 +158,9 @@ function clearRedirectStarted() {
 }
 
 async function signIn(auth) {
-  const provider = new GoogleAuthProvider();
+  const provider = tasksProvider();
   try {
-    await signInWithPopup(auth, provider);
+    rememberTasksToken(await signInWithPopup(auth, provider));
   } catch (error) {
     if (!POPUP_UNSUPPORTED.has(error?.code)) throw error;
     markRedirectStarted();
@@ -168,6 +171,113 @@ async function signIn(auth) {
       clearRedirectStarted();
       throw redirectError;
     }
+  }
+}
+
+/* --------------------------------------------------------------- Google Tasks */
+
+/**
+ * Writing into the signed-in account's own Google Tasks needs an OAuth access token for the Tasks
+ * scope, which Firebase hands over once, as part of a sign-in, and never again: it has no refresh
+ * token to renew one with. So the token is kept for the hour it lasts and a new sign-in is run
+ * when it is gone — through the popup only, because a redirect would navigate away from an open
+ * editor and take the unsaved 할 일 with it.
+ *
+ * **This account's own list, and only ever that.** The Tasks API is scoped to whoever signed in;
+ * no call writes into another person's tasks and no scope would grant one. Handing a 할 일 to
+ * somebody else is what Arc's own 공유 is for.
+ */
+const TASKS_SCOPE = 'https://www.googleapis.com/auth/tasks';
+const TASKS_TOKEN_KEY = 'arc.googleTasksToken';
+// Google's own hour, minus a few minutes so a call started just under the wire doesn't land just
+// over it.
+const TASKS_TOKEN_LIFE = 55 * 60 * 1000;
+
+const tasksProvider = () => {
+  const provider = new GoogleAuthProvider();
+  provider.addScope(TASKS_SCOPE);
+  return provider;
+};
+
+// Mirrored in memory as well as sessionStorage: a browser that refuses storage still gets the
+// button for as long as the page stays open.
+let tasksToken = null;
+
+function rememberTasksToken(result) {
+  const token = result && GoogleAuthProvider.credentialFromResult(result)?.accessToken;
+  if (!token) return;
+  tasksToken = { token, expires: Date.now() + TASKS_TOKEN_LIFE };
+  try {
+    sessionStorage.setItem(TASKS_TOKEN_KEY, JSON.stringify(tasksToken));
+  } catch { /* this page load only */ }
+}
+
+function heldTasksToken() {
+  if (tasksToken && tasksToken.expires > Date.now()) return tasksToken.token;
+  try {
+    const stored = JSON.parse(sessionStorage.getItem(TASKS_TOKEN_KEY) ?? 'null');
+    if (stored?.token && stored.expires > Date.now()) {
+      tasksToken = stored;
+      return stored.token;
+    }
+  } catch { /* nothing held */ }
+  return null;
+}
+
+/** Signs in again, only to come back with a fresh token. The account does not change. */
+async function freshTasksToken() {
+  if (!state.auth) throw new Error('로그인 상태를 확인하지 못했습니다.');
+  try {
+    rememberTasksToken(await signInWithPopup(state.auth, tasksProvider()));
+  } catch (error) {
+    throw new Error(POPUP_UNSUPPORTED.has(error?.code)
+      ? 'Google Tasks 권한을 받으려면 로그인 창이 필요한데 브라우저가 막았습니다. 팝업을 허용하고 다시 시도해 주세요.'
+      : 'Google Tasks 권한을 받지 못했습니다. 다시 시도해 주세요.');
+  }
+  const token = heldTasksToken();
+  if (!token) throw new Error('Google Tasks 권한이 허용되지 않았습니다.');
+  return token;
+}
+
+/**
+ * The date part of a due date, as Google Tasks stores it.
+ *
+ * Tasks takes an RFC 3339 timestamp but keeps only the date, read in UTC. Arc's dates are local
+ * start-of-day, so formatting the instant in UTC would move 완료예정일 to the day before anywhere
+ * east of Greenwich — Seoul included. The local calendar date is taken first and midnight Z is
+ * written after it, which lands on the day the user actually picked.
+ */
+function tasksDue(millis) {
+  const d = new Date(millis);
+  const pad = (n) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T00:00:00.000Z`;
+}
+
+const postTask = (token, title, notes, dueMillis) => fetch(
+  'https://tasks.googleapis.com/tasks/v1/lists/@default/tasks',
+  {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      title: title.trim(),
+      notes: notes?.trim() || undefined,
+      due: dueMillis == null ? undefined : tasksDue(dueMillis),
+    }),
+  },
+);
+
+/** Creates one task in the account's default list, the one its apps open on. */
+async function sendToGoogleTasks(title, notes, dueMillis) {
+  let token = heldTasksToken() ?? await freshTasksToken();
+  let response = await postTask(token, title, notes, dueMillis);
+  // 401 is a token that has run out, 403 a sign-in that did not include the scope. One more
+  // sign-in answers both; a second refusal is an answer, not a hiccup.
+  if (response.status === 401 || response.status === 403) {
+    token = await freshTasksToken();
+    response = await postTask(token, title, notes, dueMillis);
+  }
+  if (!response.ok) {
+    throw new Error(`Google Tasks에 추가하지 못했습니다 (${response.status}).`);
   }
 }
 
@@ -450,6 +560,7 @@ async function edit(item) {
     linkCandidates: state.items,
     hideCompletedSubItems: state.hideCompleted,
     myUid: state.uid,
+    onGoogleTasks: sendToGoogleTasks,
     minorCategoriesFor: (major) => [...new Set(state.items
       .filter((i) => i.majorCategory === major)
       .map((i) => i.minorCategory)

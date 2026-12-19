@@ -122,10 +122,14 @@ dialog h2 {
 .segmented { display: flex; gap: 6px; }
 .segmented button { flex: 1; }
 .segmented button[aria-pressed="true"] { background: var(--accent); color: #fff; border-color: var(--accent); }
-.sub-row { display: flex; align-items: center; gap: 6px; margin-bottom: 6px; }
+/* Wraps rather than squeezes. The row carries a checkbox, a name, a date and four buttons, which
+   is more than a phone's width holds: without this the name field is crushed to a few pixels and
+   the row still overflows. The name keeps a floor of 8em, and whatever no longer fits beside it
+   goes to the next line. */
+.sub-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-bottom: 6px; }
 /* Both selectors carry #editor-form: the plain width:100% rule above is an ID selector and would
    otherwise win, leaving the date field to take the whole row and squeeze the name to nothing. */
-#editor-form .sub-row input[type="text"] { flex: 1 1 auto; width: auto; min-width: 0; }
+#editor-form .sub-row input[type="text"] { flex: 1 1 10em; width: auto; min-width: 8em; }
 #editor-form .sub-row input[type="date"] { flex: 0 0 auto; width: 9.5em; }
 #editor-form .sub-row input[type="checkbox"] { flex: 0 0 auto; }
 .sub-add { display: flex; gap: 6px; margin-top: 8px; }
@@ -135,6 +139,8 @@ dialog h2 {
 .hide-done { display: flex; align-items: center; gap: 5px; font-size: 12px; color: var(--muted); }
 #editor-form .hide-done input[type="checkbox"] { width: 14px; height: 14px; }
 .sub-add input { flex: 1; }
+/* Sits right under the 할 일 field it acts on, close enough to read as part of it. */
+.row-actions { display: flex; gap: 6px; margin: -8px 0 14px; }
 .share-row { display: flex; gap: 6px; margin-top: 8px; }
 .share-note { margin: 0 0 3px; font-size: 12px; color: var(--muted); }
 button.icon { padding: 4px 9px; }

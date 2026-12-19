@@ -60,6 +60,8 @@ export function showEditor(item, {
   hideCompletedSubItems = false,
   // The signed-in account, which decides whether a shared 할 일 is this user's to administer.
   myUid = '',
+  // Writes a line into the signed-in account's own Google Tasks. Rejects with a sentence to show.
+  onGoogleTasks = null,
 } = {}) {
   const draft = item ? structuredClone(item) : blankItem();
   const isNew = !draft.id;
@@ -80,6 +82,36 @@ export function showEditor(item, {
 
   const title = el('input', { type: 'text', value: draft.title, required: true, autocomplete: 'off' });
   form.append(field('할 일', title));
+
+  /**
+   * Hands a line to the account's own Google Tasks. The editor stays open and the 할 일 is not
+   * touched: this sends a copy out, it does not change anything here.
+   */
+  const runGoogleTasks = async (button, busy, done, taskTitle, notes, due) => {
+    if (!taskTitle.trim()) return;
+    const label = button.textContent;
+    button.disabled = true;
+    button.textContent = busy;
+    try {
+      await onGoogleTasks(taskTitle, notes, due);
+      button.textContent = done;
+      setTimeout(() => { button.textContent = label; button.disabled = false; }, 2000);
+    } catch (error) {
+      button.textContent = label;
+      button.disabled = false;
+      alert(error?.message ?? String(error));
+    }
+  };
+
+  if (onGoogleTasks) {
+    const toTasks = el('button', { type: 'button', textContent: 'Google Tasks에 추가' });
+    // memo and endDate are built further down; the click that reads them happens long after.
+    toTasks.onclick = () => runGoogleTasks(
+      toTasks, '추가 중…', '추가됨',
+      title.value, memo.value, isoToMillis(endDate.value),
+    );
+    form.append(el('div', { className: 'row-actions' }, [toTasks]));
+  }
 
   const priority = el('div', { className: 'segmented' });
   for (const [value, text] of [[1, '높음'], [2, '보통'], [3, '여유']]) {
@@ -183,8 +215,22 @@ export function showEditor(item, {
         finish({ action: 'send', item: collect(), index, recipient });
       };
 
+      // "호주여행계획 - 숙소": a step handed to another app carries its 항목 along for context,
+      // the same shape the phone's hand-off uses.
+      const toTasks = el('button', {
+        type: 'button', textContent: '✚', title: 'Google Tasks에 추가', className: 'icon',
+      });
+      toTasks.onclick = () => runGoogleTasks(
+        toTasks, '…', '✓',
+        title.value.trim() ? `${title.value.trim()} - ${sub.title}` : sub.title,
+        null,
+        sub.endDate,
+      );
+
       subList.append(el('div', { className: 'sub-row' }, [
-        done, name, date, up, down, ...(sendable ? [send] : []), remove,
+        done, name, date, up, down,
+        ...(onGoogleTasks ? [toTasks] : []),
+        ...(sendable ? [send] : []), remove,
       ]));
     });
   };

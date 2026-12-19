@@ -34,6 +34,8 @@ shows up on the other within about a second.
   both sides see each other's ticks live. See 공유 below.
 - Sending **one 세부항목** to one person (the ↗ on its row in the editor), leaving the rest of the
   할 일 private.
+- Writing a 할 일, or one 세부항목 (the ✚ on its row), into the signed-in account's **own Google
+  Tasks**. See 로그인 below for why it may ask to sign in again.
 
 Dates go in as epoch millis at local midnight, which `new Date(y, m, d)` gives directly — the
 browser is in the same zone as the phone, so nothing has to be converted the way ../mcp does it.
@@ -125,6 +127,29 @@ whole exchange stays on one origin. Only on the Hosting branch: opened any other
 is used as written, because nothing would be serving that handler. A domain used this way has to be
 on Firebase Console → Authentication → 승인된 도메인 — `web.app` and `firebaseapp.com` are there by
 default, a Hosting preview channel is not.
+
+## Google Tasks
+
+The editor's **Google Tasks에 추가**, and the ✚ on each 세부항목, write a line into the signed-in
+account's default Google Tasks list. A 세부항목 goes as `항목 - 세부항목`, so it still reads on its
+own once it is out of Arc.
+
+Due dates need care. Tasks takes an RFC 3339 timestamp and keeps only the date, read in UTC, while
+every date here is a local start-of-day. Formatting the instant in UTC would move 완료예정일 to the
+day before anywhere east of Greenwich, Seoul included, so the local calendar date is taken first
+and midnight Z written after it.
+
+**This account's own list, and only ever that.** The Tasks API is scoped to whoever signed in;
+there is no call that writes into another person's tasks and no scope that would grant one. Arc's
+own 공유 is what sends a 할 일 to a person — they then press ✚ on their own copy if they want it in
+their Tasks too.
+
+The token is the awkward part. Firebase hands over an OAuth access token once, as part of a
+sign-in, and has no refresh token to renew it with, so it is kept for the hour it lasts and a new
+sign-in is run when it runs out. That one goes through the **popup only**: a redirect would
+navigate away from an open editor and take the unsaved 할 일 with it. A browser that blocks the
+popup says so, and the 할 일 is untouched either way — pressing the button sends a copy out, it
+changes nothing here.
 
 ## Deploying
 
